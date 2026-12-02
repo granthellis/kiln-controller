@@ -209,12 +209,16 @@ def handle_api():
     # change the candle or peak hold of the running firing:
     #   {"cmd": "hold", "which": "candle"|"peak", "add_min": 30}
     #   {"cmd": "hold", "which": "candle", "end_now": true}
+    #   {"cmd": "hold", "which": "candle"|"peak", "set_min": 15}
+    #     set_min = the candle's whole hold, or the top hold's EXTRA minutes;
+    #     up or down, a value below what is already held ends that hold now
     if bottle.request.json['cmd'] == 'hold':
         req = bottle.request.json
         log.info("api hold command received: %s" % req)
         try:
             new = oven.adjust_hold(req.get('which'), add_min=req.get('add_min'),
-                                   end_now=bool(req.get('end_now')))
+                                   end_now=bool(req.get('end_now')),
+                                   set_min=req.get('set_min'))
         except holds.HoldError as e:
             log.error("hold change refused: %s" % e)
             return {"success": False, "error": str(e)}

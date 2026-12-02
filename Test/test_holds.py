@@ -243,6 +243,85 @@ def test_unknown_hold_is_refused():
         profile(CONE6_FAST).extend_hold('bisque', 15, 0)
 
 
+# ── set a hold to a value, up or down (D7a) ──
+
+def test_set_peak_extra_before_reaching_it_can_go_up_and_back_down():
+    p = profile(CONE6_FAST)
+    p.set_hold('peak', 30, 1000)
+    assert p.holds['peak']['hold_min'] == 50
+    p.set_hold('peak', 10, 1000)
+    assert p.holds['peak']['extra_min'] == 10
+    assert p.holds['peak']['hold_min'] == 30
+    assert p.get_duration() == CONE6_FAST[-1][0] + 600
+
+
+def test_set_peak_extra_back_to_zero_during_the_hold():
+    p = profile(CONE6_FAST, peak_extra_min=30)
+    runtime = 18180 + 600          # 10 min into a 50-min top hold
+    old = [list(x) for x in p.data]
+    p.set_hold('peak', 0, runtime)
+    assert unchanged_up_to(old, p.data, runtime)
+    assert p.holds['peak']['extra_min'] == 0
+    assert p.data == profile(CONE6_FAST).data
+
+
+def test_set_peak_below_what_is_already_held_ends_the_hold_now():
+    p = profile(CONE6_FAST, peak_extra_min=30)
+    runtime = 18180 + 1200 + 900   # schedule's 20 min + 15 of the extra held
+    old = [list(x) for x in p.data]
+    p.set_hold('peak', 0, runtime)
+    assert unchanged_up_to(old, p.data, runtime)
+    assert p.holds['peak']['extra_min'] == 15
+    assert p.holds['peak']['end_s'] == runtime
+    assert phase_at(p.holds, runtime) == 'after_peak'
+
+
+def test_set_peak_after_it_is_refused():
+    with pytest.raises(HoldError):
+        profile(CONE6_FAST).set_hold('peak', 15, 19380)
+
+
+@pytest.mark.parametrize('minutes', [-5, config.peak_extra_max_min + 5, 'x', None])
+def test_set_peak_out_of_range_is_refused(minutes):
+    with pytest.raises(HoldError):
+        profile(CONE6_FAST).set_hold('peak', minutes, 0)
+
+
+def test_set_candle_during_its_hold_up_and_down():
+    p = profile(CONE6_BODY, candle=True)
+    runtime = RAMP_S + 600
+    old = [list(x) for x in p.data]
+    p.set_hold('candle', 120, runtime)
+    assert unchanged_up_to(old, p.data, runtime)
+    assert p.holds['candle']['hold_min'] == 120
+    p.set_hold('candle', 30, runtime)
+    assert p.holds['candle']['hold_min'] == 30
+
+
+def test_set_candle_below_what_is_already_held_ends_it_now():
+    p = profile(CONE6_BODY, candle=True)
+    runtime = RAMP_S + 1800
+    p.set_hold('candle', 15, runtime)
+    assert p.holds['candle']['end_s'] == runtime
+    assert phase_at(p.holds, runtime) == 'firing'
+
+
+def test_set_candle_while_ramping():
+    p = profile(CONE6_BODY, candle=True)
+    p.set_hold('candle', 0, 600)
+    assert p.holds['candle']['hold_min'] == 0
+
+
+def test_set_candle_after_it_ended_is_refused():
+    with pytest.raises(HoldError):
+        profile(CONE6_BODY, candle=True).set_hold('candle', 90, RAMP_S + 3600)
+
+
+def test_set_unknown_hold_is_refused():
+    with pytest.raises(HoldError):
+        profile(CONE6_FAST).set_hold('bisque', 15, 0)
+
+
 # ── restart (D8) ──
 
 def test_restart_rebuilds_the_same_curve_after_live_changes():
