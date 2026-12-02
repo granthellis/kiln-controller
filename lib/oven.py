@@ -415,7 +415,7 @@ class Oven(threading.Thread):
         log.info("Running schedule %s starting at %d minutes" % (profile.name,startat))
         log.info("Starting")
 
-    def adjust_hold(self, which, add_min=None, end_now=False):
+    def adjust_hold(self, which, add_min=None, end_now=False, set_min=None):
         '''Change the candle or peak hold of the running firing.
 
         Recomposes only the run after the current runtime (the watcher holds
@@ -427,11 +427,16 @@ class Oven(threading.Thread):
             if which != 'candle':
                 raise holds.HoldError("only the candle can be ended early")
             self.profile.end_candle(self.runtime)
+            change = "end now"
+        elif set_min is not None:
+            self.profile.set_hold(which, set_min, self.runtime)
+            change = "set %s min" % set_min
         else:
             self.profile.extend_hold(which, add_min, self.runtime)
+            change = "+%s min" % add_min
         self.totaltime = self.profile.get_duration()
         log.info("hold changed: %s %s at runtime %d s -> holds %s, total %d s" % (
-            which, "end now" if end_now else "+%s min" % add_min,
+            which, change,
             self.runtime, self.profile.holds, self.totaltime))
         # the control loop saves the restart state every pass; don't write
         # the same file from this (request) thread as well
@@ -906,6 +911,37 @@ class Profile():
             self.peak_extra_s = self._seconds(
                 (self.peak_extra_s / 60) + add_min,
                 getattr(config, 'peak_extra_max_min', 120), 'peak extra')
+        else:
+            raise holds.HoldError("unknown hold %r (candle or peak)" % (which,))
+        self._compose()
+
+    def set_hold(self, which, minutes, runtime):
+        '''Set the candle hold (its whole length) or the top hold's extra
+        minutes of a running firing to `minutes`, up or down (D7a).
+
+        Only the part of the run after `runtime` moves. A value shorter than
+        what has already been held ends that hold now; the schedule's own top
+        hold is never cut (extra >= 0).'''
+        if which == 'candle':
+            c = self._holds['candle']
+            if c is None:
+                raise holds.HoldError("%s has no candle" % self.name)
+            if runtime >= c['end_s']:
+                raise holds.HoldError("the candle is already over")
+            hold_s = self._seconds(
+                minutes, getattr(config, 'candle_hold_max_min', 1440), 'candle')
+            held_s = max(0, int(round(runtime - c['start_s'])))
+            self.candle_hold_s = max(hold_s, held_s)
+        elif which == 'peak':
+            p = self._holds['peak']
+            if p is None:
+                raise holds.HoldError("%s has no peak" % self.name)
+            if runtime >= p['end_s']:
+                raise holds.HoldError("the peak hold is already over")
+            extra_s = self._seconds(
+                minutes, getattr(config, 'peak_extra_max_min', 120), 'peak extra')
+            held_extra_s = int(round(runtime - (p['start_s'] + p['default_s'])))
+            self.peak_extra_s = max(extra_s, held_extra_s, 0)
         else:
             raise holds.HoldError("unknown hold %r (candle or peak)" % (which,))
         self._compose()
